@@ -1,0 +1,145 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String  @id @default(cuid())
+  fullName     String
+  userName     String  @unique
+  email        String  @unique
+  mobileNumber String  @unique
+  password     String
+  isVerified   Boolean @default(false)
+  isActive     Boolean @default(true)
+  role         Role    @default(USER)
+  refreshToken String? @db.Text
+
+  resetToken           String?   @db.Text
+  resetTokenExpiry     DateTime?
+  otp                  String?
+  otpExpiry            DateTime?
+  pendingEmail         String?
+  emailChangeOtp       String?
+  emailChangeOtpExpiry DateTime?
+  failedLoginAttempts  Int       @default(0)
+  lastFailedLoginAt    DateTime?
+  lastLoginAt          DateTime?
+  lastLoginFingerprint String?   @db.Text
+
+  // -------- Profile Fields --------
+  profileImage String?
+  birthday     DateTime?
+  country      String?   @default("India")
+  state        String?
+  city         String?
+  bio          String?   @db.Text
+
+  twitter   String?
+  facebook  String?
+  instagram String?
+  linkedin  String?
+  youtube   String?
+
+  privacyLevel           PrivacyLevel            @default(PUBLIC)
+  refreshTokens          RefreshToken[]
+  notificationPreference NotificationPreference?
+  notificationTokens     NotificationToken[]
+  notifications          Notification[]
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+
+  @@index([email])
+  @@index([userName])
+  @@index([mobileNumber])
+}
+
+enum Role {
+  USER
+  ADMIN
+  INSTRUCTOR
+}
+
+enum PrivacyLevel {
+  PUBLIC
+  PRIVATE
+}
+
+enum NotificationPlatform {
+  WEB
+
+  ANDROID
+
+  IOS
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique @db.Text
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([token])
+}
+
+model NotificationPreference {
+  id String @id @default(cuid())
+
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Master switches
+  emailNotifications Boolean @default(true)
+  smsNotifications   Boolean @default(false)
+  pushNotifications  Boolean @default(true)
+
+  // Security
+  unusualActivity  Boolean @default(true)
+  newBrowserSignIn Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model NotificationToken {
+  id String @id @default(cuid())
+
+  token String @unique
+
+  platform NotificationPlatform
+
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Notification {
+  id String @id @default(cuid())
+
+  title String
+
+  message String
+
+  isRead Boolean @default(false)
+
+  userId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}

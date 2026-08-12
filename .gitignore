@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+
+src/credentials/
+
+npm-debug.log*
+coverage/
+dist/
+build/
+
+.vscode/
+.idea/
