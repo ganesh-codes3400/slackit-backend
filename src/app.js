@@ -31,39 +31,21 @@ app.use(helmet());
 const allowedOrigins = [
   "http://localhost:3000",
   "http://localhost:3001",
-  "http://localhost:3002",
-  "http://localhost:3003",
-  "http://localhost:5000",   
-];
-
-// app.use(
-//   cors({
-//     origin(origin, callback) {
-//       if (!origin || allowedOrigins.includes(origin)) {
-//         callback(null, true);
-//       } else {
-//         callback(new Error("Not allowed by CORS"));
-//       }
-//     },
-//     credentials: true,
-//   })
-// );
+  process.env.FRONTEND_URL,
+].filter(Boolean);
 
 app.use(
   cors({
     origin(origin, callback) {
-
       console.log("Origin:", origin);
 
-      if (
-        !origin ||
-        allowedOrigins.includes(origin) ||
-        origin === "http://localhost:5000"
-      ) {
+      // Allow requests with no Origin header
+      // and requests from allowed frontend origins.
+      if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
 
-      callback(new Error("Not allowed by CORS"));
+      return callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
   })
