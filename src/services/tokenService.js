@@ -2,17 +2,17 @@ import jwt from 'jsonwebtoken';
 import prisma from '../config/database.js';
 
 class TokenService {
-  generateAccessToken(userId) {
+  generateAccessToken(userId, claims = {}) {
     return jwt.sign(
-      { userId },
+      { userId, ...claims },
       process.env.JWT_ACCESS_SECRET,
-      { expiresIn: process.env.JWT_ACCESS_EXPIRE || '15m' }
+      { expiresIn: process.env.JWT_ACCESS_EXPIRE || '3h' }
     );
   }
 
-  generateRefreshToken(userId) {
+  generateRefreshToken(userId, claims = {}) {
     return jwt.sign(
-      { userId },
+      { userId, ...claims },
       process.env.JWT_REFRESH_SECRET,
       { expiresIn: process.env.JWT_REFRESH_EXPIRE || '7d' }
     );
@@ -22,7 +22,7 @@ class TokenService {
     return jwt.sign(
       { userId, purpose: "account_deletion" },
       process.env.JWT_ACCESS_SECRET,
-      { expiresIn: "10m" }
+      { expiresIn: "3h" }
     );
   }
 
@@ -104,8 +104,8 @@ class TokenService {
       where: { id: decoded.userId }
     });
 
-    if (!user) {
-      throw new Error('User not found');
+    if (!user || !user.isActive || user.adminBlocked) {
+      throw new Error('Invalid refresh token');
     }
 
     const newAccessToken = this.generateAccessToken(user.id);

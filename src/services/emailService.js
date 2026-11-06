@@ -1,5 +1,14 @@
 import nodemailer from 'nodemailer';
 
+const escapeHtml = (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[character]);
+
 class EmailService {
   constructor() {
     this.transporter = null;
@@ -236,6 +245,45 @@ async sendEmailChangedEmail(email, name) {
       <p>If you made this change, no further action is required.</p>
     `,
     warning: 'If you did not make this change, contact support immediately.'
+  });
+}
+
+async sendAdminInvitationEmail(email, role, token) {
+  const frontendUrl = process.env.FRONTEND_URL;
+  if (!frontendUrl) {
+    throw new Error("FRONTEND_URL is required to send administrator invitations.");
+  }
+  const invitationUrl = `${frontendUrl.replace(/\/$/, "")}/admin/invitation/accept?token=${encodeURIComponent(token)}`;
+  return this.sendHtmlEmail({
+    to: email,
+    name: "there",
+    subject: "Invitation to join SlackIt Administration",
+    heading: "Administrator Invitation",
+    body: `
+      <p>You have been invited to join the SlackIt Administration Portal as a <strong>${role === "SUPER_ADMIN" ? "Superadmin" : "Admin"}</strong>.</p>
+      <p>Use the secure link below to complete your account setup and choose your password.</p>
+      <p style="text-align:center;margin:28px 0;">
+        <a href="${invitationUrl}" style="background:#ff875a;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">Accept invitation</a>
+      </p>
+      <p>This link expires in 48 hours and can only be used once.</p>
+    `,
+    warning: "If you were not expecting this invitation, you can ignore this email.",
+  });
+}
+
+async sendAdminAccountCreatedEmail(email, name) {
+  const loginUrl = `${(process.env.FRONTEND_URL || "").replace(/\/$/, "")}/admin/login`;
+  return this.sendHtmlEmail({
+    to: email,
+    name: escapeHtml(name),
+    subject: "Your SlackIt administrator account",
+    heading: "Administrator Account Created",
+    body: `
+      <p>A SlackIt administrator account has been created for you.</p>
+      <p>Sign in using the temporary password shared with you by your Superadmin. You will be required to set a new password before accessing the portal.</p>
+      ${loginUrl ? `<p style="text-align:center;margin:28px 0;"><a href="${loginUrl}" style="background:#ff875a;color:white;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">Open Admin Login</a></p>` : ""}
+    `,
+    warning: "If you did not expect this account, contact your SlackIt Superadmin.",
   });
 }
 

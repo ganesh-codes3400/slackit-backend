@@ -71,6 +71,14 @@ export const login = async (req, res, next) => {
   } catch (error) {
 
   
+    if (error.code === "USER_BLOCKED") {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        code: "USER_BLOCKED",
+        message: error.message,
+      });
+    }
+
     if (error.code === "ACCOUNT_DEACTIVATED") {
       return res.status(HTTP_STATUS.FORBIDDEN).json({
         success: false,

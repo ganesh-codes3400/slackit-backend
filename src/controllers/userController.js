@@ -1,4 +1,5 @@
 import userModel from '../models/usermodal.js';
+import prisma from '../config/database.js';
 import { HTTP_STATUS, MESSAGES } from '../utils/constants.js';
 import { comparePassword, generateOTP, sanitizeUser } from '../utils/helpers.js';
 import { validateEmail } from '../utils/validators.js';
@@ -7,6 +8,17 @@ import streamifier from "streamifier";
 import { deactivateUser, reactivateUser, permanentlyDeleteUser, getProfilePrivacy, updateProfilePrivacy } from '../services/userServices.js';
 import notificationService from "../services/notificationService.js";
 import emailService from "../services/emailService.js";
+import {
+  createUserExportBodySchema,
+  listUsersQuerySchema,
+  updateUserStatusBodySchema,
+} from "../validations/adminUserValidation.js";
+import {
+  createAdminUserExport,
+  getAdminUserExport,
+  getAdminUserExportFile,
+} from "../services/adminUserExportService.js";
+
 
 const sendAccountEmailIfAllowed = async (user, sendEmail) => {
   try {
@@ -96,7 +108,7 @@ export const updateProfile = async (req, res, next) => {
       userName: userName ?? user.userName,
       email: user.email,
       mobileNumber: mobileNumber ?? user.mobileNumber,
-      birthday: birthday ? new Date(birthday) : user.birthday,
+      birthday: birthday ? new Date(birthday) : null,
       country: country ?? user.country,
       state: state ?? user.state,
       city: city ?? user.city,
@@ -244,32 +256,32 @@ export const changePassword = async (req, res, next) => {
   }
 };
 
-export const getAllUsers = async (req, res, next) => {
-  try {
-    const { page = 1, limit = 10, role, isActive } = req.query;
+// export const getAllUsers = async (req, res, next) => {
+//   try {
+//     const { page = 1, limit = 10, role, isActive } = req.query;
 
-    const result = await userModel.getAll({
-      page: parseInt(page),
-      limit: parseInt(limit),
-      role,
-      isActive: isActive !== undefined ? isActive === 'true' : undefined
-    });
+//     const result = await userModel.getAll({
+//       page: parseInt(page),
+//       limit: parseInt(limit),
+//       role,
+//       isActive: isActive !== undefined ? isActive === 'true' : undefined
+//     });
 
-    res.status(HTTP_STATUS.OK).json({
-      success: true,
-      data: result.users,
-      pagination: result.pagination
-    });
-  } catch (error) {
-    next(error);
-  }
-};
+//     res.status(HTTP_STATUS.OK).json({
+//       success: true,
+//       data: result.users,
+//       pagination: result.pagination
+//     });
+//   } catch (error) {
+//     next(error);
+//   }
+// };
 
 export const getUserById = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const user = await userModel.findById(id);
+    const user = await userModel.getAdminUserDetails(id);
     if (!user) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
@@ -279,7 +291,7 @@ export const getUserById = async (req, res, next) => {
 
     res.status(HTTP_STATUS.OK).json({
       success: true,
-      data: sanitizeUser(user)
+      data: user
     });
   } catch (error) {
     next(error);
@@ -290,7 +302,7 @@ export const deleteUser = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const user = await userModel.findById(id);
+    const user = await userModel.getAdminUserDetails(id);
     if (!user) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
@@ -298,15 +310,15 @@ export const deleteUser = async (req, res, next) => {
       });
     }
 
+    if (["ADMIN", "SUPER_ADMIN"].includes(user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Administrator accounts cannot be changed here.",
+      });
+    }
 
-    const updatedUser = await userModel.softDelete(id);
 
-    await sendAccountEmailIfAllowed(updatedUser, async () => {
-      await emailService.sendAccountDeactivatedEmail(
-        updatedUser.email,
-        updatedUser.fullName
-      );
-    });
+    await userModel.softDelete(id);
 
     res.status(HTTP_STATUS.OK).json({
       success: true,
@@ -321,7 +333,7 @@ export const activateUser = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const user = await userModel.findById(id);
+    const user = await userModel.getAdminUserDetails(id);
     if (!user) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
@@ -329,14 +341,21 @@ export const activateUser = async (req, res, next) => {
       });
     }
 
-    const updatedUser = await userModel.activate(id);
+    if (["ADMIN", "SUPER_ADMIN"].includes(user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Administrator accounts cannot be changed here.",
+      });
+    }
 
-    await sendAccountEmailIfAllowed(updatedUser, async () => {
-      await emailService.sendAccountReactivatedEmail(
-        updatedUser.email,
-        updatedUser.fullName
-      );
-    });
+    if (user.adminBlocked) {
+      return res.status(409).json({
+        success: false,
+        message: "Unblock this account before activating it.",
+      });
+    }
+
+    await userModel.activate(id);
 
     res.status(HTTP_STATUS.OK).json({
       success: true,
@@ -351,11 +370,18 @@ export const verifyUser = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const user = await userModel.findById(id);
+    const user = await userModel.getAdminUserDetails(id);
     if (!user) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
         message: MESSAGES.USER_NOT_FOUND
+      });
+    }
+
+    if (["ADMIN", "SUPER_ADMIN"].includes(user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Administrator accounts cannot be verified through user management.",
       });
     }
 
@@ -372,18 +398,29 @@ export const verifyUser = async (req, res, next) => {
 
 export const searchUsers = async (req, res, next) => {
   try {
-    const { query, page = 1, limit = 10 } = req.query;
+    const query = typeof req.query.query === "string" ? req.query.query.trim() : "";
+    const page = Number(req.query.page ?? 1);
+    const limit = Number(req.query.limit ?? 10);
 
-    if (!query || query.trim().length < 2) {
+    if (
+      query.length < 3 ||
+      query.length > 100 ||
+      !Number.isInteger(page) ||
+      page < 1 ||
+      page > 50 ||
+      !Number.isInteger(limit) ||
+      limit < 5 ||
+      limit > 100
+    ) {
       return res.status(HTTP_STATUS.BAD_REQUEST).json({
         success: false,
-        message: 'Search query must be at least 2 characters'
+        message: "Search requires 3-100 characters, page 1-50, and limit 5-100.",
       });
     }
 
     const result = await userModel.search(query, {
-      page: parseInt(page),
-      limit: parseInt(limit)
+      page,
+      limit,
     });
 
     res.status(HTTP_STATUS.OK).json({
@@ -421,9 +458,7 @@ export const getUserByUsername = async (req, res, next) => {
       });
     }
 
-
     if (user.privacyLevel === "PRIVATE") {
-
       if (!req.userId || req.userId !== user.id) {
         return res.status(403).json({
           success: false,
@@ -432,12 +467,109 @@ export const getUserByUsername = async (req, res, next) => {
       }
     }
 
+    const [followersCount, isFollowing] = await Promise.all([
+      prisma.follow.count({
+        where: { followingId: user.id },
+      }),
+      req.userId
+        ? prisma.follow.findUnique({
+            where: {
+              followerId_followingId: {
+                followerId: req.userId,
+                followingId: user.id,
+              },
+            },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const publicUser = sanitizeUser(user);
+
     return res.status(HTTP_STATUS.OK).json({
       success: true,
-      data: sanitizeUser(user),
+      data: {
+        ...publicUser,
+        followersCount,
+        isFollowing: Boolean(isFollowing),
+      },
     });
   } catch (error) {
     console.error("Error in getUserByUsername:", error);
+    next(error);
+  }
+};
+
+export const toggleFollowUser = async (req, res, next) => {
+  try {
+    const { username } = req.params;
+    const followerId = req.userId;
+
+    if (!followerId) {
+      return res.status(HTTP_STATUS.UNAUTHORIZED).json({
+        success: false,
+        message: "Please login or signup to follow this profile.",
+      });
+    }
+
+    const targetUser = await userModel.findByUserName(username);
+
+    if (!targetUser) {
+      return res.status(HTTP_STATUS.NOT_FOUND).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    if (targetUser.id === followerId) {
+      return res.status(HTTP_STATUS.BAD_REQUEST).json({
+        success: false,
+        message: "You cannot follow your own profile.",
+      });
+    }
+
+    const existingFollow = await prisma.follow.findUnique({
+      where: {
+        followerId_followingId: {
+          followerId,
+          followingId: targetUser.id,
+        },
+      },
+    });
+
+    const isFollowing = !existingFollow;
+
+    if (existingFollow) {
+      await prisma.follow.delete({
+        where: {
+          followerId_followingId: {
+            followerId,
+            followingId: targetUser.id,
+          },
+        },
+      });
+    } else {
+      await prisma.follow.create({
+        data: {
+          followerId,
+          followingId: targetUser.id,
+        },
+      });
+    }
+
+    const followersCount = await prisma.follow.count({
+      where: { followingId: targetUser.id },
+    });
+
+    return res.status(HTTP_STATUS.OK).json({
+      success: true,
+      message: isFollowing ? "Followed successfully" : "Unfollowed successfully",
+      data: {
+        followersCount,
+        isFollowing,
+      },
+    });
+  } catch (error) {
+    console.error("Error in toggleFollowUser:", error);
     next(error);
   }
 };
@@ -569,8 +701,9 @@ export const reactivateMyAccount = async (req, res) => {
 
   } catch (error) {
 
-    return res.status(400).json({
+    return res.status(error.statusCode || 400).json({
       success: false,
+      ...(error.code ? { code: error.code } : {}),
       message: error.message
     });
 
@@ -663,11 +796,133 @@ export const updatePrivacySettings = async (req, res) => {
 
 };
 
+
+
+export const getAllUsers = async (req, res, next) => {
+  try {
+    const { error, value } = listUsersQuerySchema.validate(req.query, {
+      abortEarly: false,
+      convert: true,
+    });
+
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user-list filters.",
+        errors: error.details.map(({ message }) => message),
+      });
+    }
+
+    const result = await userModel.listAdminUsers(value);
+
+    return res.status(200).json({
+      success: true,
+      data: result.users,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const updateAdminUserStatus = async (req, res, next) => {
+  try {
+    const { error, value } = updateUserStatusBodySchema.validate(req.body, {
+      abortEarly: false,
+      convert: true,
+    });
+
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user status request.",
+        errors: error.details.map(({ message }) => message),
+      });
+    }
+
+    const user = await userModel.setAdminUserBlocked(
+      req.params.id,
+      req.userId,
+      value.blocked,
+      value.reason,
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: value.blocked ? "User restricted successfully." : "User unrestricted successfully.",
+      data: user,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const createAdminUserExportJob = async (req, res, next) => {
+  try {
+    const { error, value } = createUserExportBodySchema.validate(req.body, {
+      abortEarly: false,
+      convert: true,
+    });
+
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid user export filters.",
+        errors: error.details.map(({ message }) => message),
+      });
+    }
+
+    const job = await createAdminUserExport(req.userId, {
+      search: value.search || "",
+      status: value.status,
+      role: value.role,
+    });
+
+    return res.status(202).json({
+      success: true,
+      message: "User export queued.",
+      data: job,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const getAdminUserExportStatus = async (req, res, next) => {
+  try {
+    const job = await getAdminUserExport(req.params.jobId, req.userId);
+    return res.status(200).json({ success: true, data: job });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+export const downloadAdminUserExport = async (req, res, next) => {
+  try {
+    const filePath = await getAdminUserExportFile(req.params.jobId, req.userId);
+    return res.download(filePath, "slackit-users.csv", (error) => {
+      if (error) {
+        if (res.headersSent) {
+          console.error("Admin user export download failed after response started:", error);
+        } else {
+          next(error);
+        }
+      }
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 export default {
   getProfile,
   updateProfile,
   changePassword,
   getAllUsers,
+  updateAdminUserStatus,
+  createAdminUserExportJob,
+  getAdminUserExportStatus,
+  downloadAdminUserExport,
   getUserById,
   deleteUser,
   activateUser,

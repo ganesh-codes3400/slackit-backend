@@ -107,7 +107,6 @@ export const deactivateUser = async (userId) => {
   if (!user) {
     throw new Error("User not found");
   }
-
   await prisma.refreshToken.deleteMany({
     where: {
       userId
@@ -145,6 +144,12 @@ export const reactivateUser = async (identifier) => {
     throw new Error("User not found");
   }
 
+  if (user.adminBlocked) {
+    const error = new Error("Your account has been blocked by an administrator.");
+    error.statusCode = 403;
+    error.code = "USER_BLOCKED";
+    throw error;
+  }
   if (user.isActive) {
     throw new Error("Account is already active");
   }
@@ -179,7 +184,6 @@ export const permanentlyDeleteUser = async (userId) => {
   if (!user) {
     throw new Error("User not found");
   }
-
   return await prisma.user.delete({
     where: {
       id: userId

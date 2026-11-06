@@ -1,6 +1,7 @@
 import multer from "multer";
 
 const storage = multer.memoryStorage();
+const MAX_LOGO_SIZE = 10 * 1024 * 1024;
 
 const fileFilter = (req, file, cb) => {
   const allowedTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
@@ -8,14 +9,16 @@ const fileFilter = (req, file, cb) => {
   if (allowedTypes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error("Only JPG, JPEG, PNG, and WEBP images are allowed"), false);
+    const error = new Error("Logo must be a JPG, JPEG, PNG, or WEBP image");
+    error.statusCode = 400;
+    cb(error, false);
   }
 };
 
 const upload = multer({
   storage,
   limits: {
-    fileSize: 10 * 1024 * 1024, // 5MB
+    fileSize: MAX_LOGO_SIZE,
   },
   fileFilter,
 });

@@ -5,6 +5,7 @@ import tokenService from './tokenService.js';
 import emailService from './emailService.js';
 import notificationService from './notificationService.js';
 import { MESSAGES } from '../utils/constants.js';
+import { getEffectiveAdminSettings } from './adminSettingsService.js';
 
 class AuthService {
   getLoginFingerprint(metadata = {}) {
@@ -27,7 +28,8 @@ class AuthService {
   }
 
   async register(userData) {
-    const { fullName, userName, email, mobileNumber, password } = userData;
+    const { fullName, userName, email, mobileNumber, password, gender } = userData;
+    const settings = await getEffectiveAdminSettings();
 
 
     const existingUser = await prisma.user.findFirst({
@@ -55,6 +57,10 @@ class AuthService {
         email,
         mobileNumber,
         password: hashedPassword,
+        mustChangePassword: false,
+        gender,
+        role: settings.platform.defaultUserRole,
+        isVerified: !settings.platform.requireEmailVerification,
         notificationPreference: {
           create: {
             emailNotifications: true,
@@ -69,7 +75,10 @@ class AuthService {
     });
 
 
-    await emailService.sendWelcomeEmail(email, fullName);
+  emailService.sendWelcomeEmail(email, fullName)
+  .catch((error) => {
+    console.error("Welcome email failed:", error);
+  });
 
     return sanitizeUser(user);
   }
@@ -123,6 +132,14 @@ class AuthService {
       }
 
       throw new Error(MESSAGES.INVALID_CREDENTIALS);
+    }
+
+    if (user.adminBlocked) {
+      const error = new Error("Your account has been restricted by an administrator.");
+      error.statusCode = 403;
+      error.code = "USER_BLOCKED";
+      error.userId = user.id;
+      throw error;
     }
 
     if (!user.isActive) {
@@ -357,7 +374,15 @@ class AuthService {
     );
 
     if (!isPasswordValid) {
-      throw new Error("Current password is incorrect");
+      const error = new Error("Current password is incorrect");
+      error.statusCode = 400;
+      throw error;
+    }
+
+    if (await comparePassword(newPassword, user.password)) {
+      const error = new Error("Your new password must be different from your current password.");
+      error.statusCode = 400;
+      throw error;
     }
 
     const hashedPassword = await hashPassword(newPassword);
@@ -369,6 +394,7 @@ class AuthService {
       data: {
         password: hashedPassword,
         refreshToken: null,
+        mustChangePassword: false,
       },
     });
 

@@ -2,28 +2,43 @@ generator client {
   provider = "prisma-client-js"
 }
 
-// datasource db {
-//   provider = "postgresql"
-//   url      = env("DATABASE_URL")
-// }
-
-datasource db {
-  provider  = "postgresql"
-  url       = env("DATABASE_URL")
-  directUrl = env("DIRECT_URL")
+enum AdminAdvertisementExportStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
 }
 
+enum ListingStatus {
+  ACTIVE
+  INACTIVE
+  UNDER_REVIEW
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+//   datasource db {
+// provider  = "postgresql"
+// url       = env("DATABASE_URL")
+// directUrl = env("DIRECT_URL")
+// }
+
 model User {
-  id           String  @id @default(cuid())
-  fullName     String
-  userName     String  @unique
-  email        String  @unique
-  mobileNumber String  @unique
-  password     String
-  isVerified   Boolean @default(false)
-  isActive     Boolean @default(true)
-  role         Role    @default(USER)
-  refreshToken String? @db.Text
+  id                 String      @id @default(cuid())
+  fullName           String
+  userName           String      @unique
+  email              String      @unique
+  mobileNumber       String      @unique
+  password           String
+  mustChangePassword Boolean     @default(false)
+  gender             UserGender?
+  isVerified         Boolean     @default(false)
+  isActive           Boolean     @default(true)
+  role               Role        @default(USER)
+  refreshToken       String?     @db.Text
 
   resetToken           String?   @db.Text
   resetTokenExpiry     DateTime?
@@ -51,28 +66,98 @@ model User {
   linkedin  String?
   youtube   String?
 
-  privacyLevel           PrivacyLevel            @default(PUBLIC)
-  refreshTokens          RefreshToken[]
-  notificationPreference NotificationPreference?
-  notificationTokens     NotificationToken[]
-  notifications          Notification[]
-  createdAt              DateTime                @default(now())
-  updatedAt              DateTime                @updatedAt
+  privacyLevel                    PrivacyLevel                     @default(PUBLIC)
+  refreshTokens                   RefreshToken[]
+  notificationPreference          NotificationPreference?
+  notificationTokens              NotificationToken[]
+  notifications                   Notification[]
+  businesses                      Business[]
+  cardDesigns                     CardDesign[]
+  carts                           Cart[]
+  orders                          Order[]
+  addresses                       Address[]
+  adminUserExports                AdminUserExportJob[]             @relation("AdminUserExports")
+  adminBusinessExports            AdminBusinessExportJob[]         @relation("AdminBusinessExports")
+  adminListingExports             AdminListingExportJob[]          @relation("AdminListingExports")
+  adminAdvertisementExports       AdminAdvertisementExportJob[]    @relation("AdminAdvertisementExports")
+  adminAuditEvents                AdminAuditEvent[]                @relation("AdminAuditActor")
+  adminActivityEmailNotifications AdminActivityEmailNotification[] @relation("AdminActivityEmailRecipient")
+  adminInvitationsCreated         AdminInvitation[]                @relation("AdminInvitationCreator")
+  moderatedAdvertisements         Advertisement[]                  @relation("AdvertisementAdminModerator")
+  updatedAdminSettings            AdminSettings[]                  @relation("AdminSettingsUpdater")
+  updatedCardPricing              CardPricing[]                    @relation("CardPricingUpdater")
+  updatedAdminOrders              Order[]                          @relation("OrderAdminStatusUpdater")
+  orderTimelineEvents             OrderTimelineEvent[]             @relation("OrderTimelineActor")
+  publicProfileLinks              PublicProfileLink[]
+  scans                           CardScan[]                       @relation("ScannedByUser")
+  createdTemplates                CardTemplate[]                   @relation("TemplateCreator")
+  followsGiven                    Follow[]                         @relation("UserFollowers")
+  followsReceived                 Follow[]                         @relation("UserFollowing")
+  createdAt                       DateTime                         @default(now())
+  updatedAt                       DateTime                         @updatedAt
 
+  adminBlocked      Boolean   @default(false)
+  adminBlockReason  String?   @db.Text
+  adminBlockedAt    DateTime?
+  adminBlockedById  String?
+  adminBlockedBy    User?     @relation("UserAdminBlocks", fields: [adminBlockedById], references: [id], onDelete: SetNull)
+  adminBlockedUsers User[]    @relation("UserAdminBlocks")
+
+  @@index([isActive, role, createdAt, id])
+  @@index([adminBlocked, createdAt, id])
+  @@index([createdAt, id])
+  @@index([role, createdAt, id])
   @@index([email])
   @@index([userName])
   @@index([mobileNumber])
 }
 
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("UserFollowers", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("UserFollowing", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+}
+
 enum Role {
   USER
   ADMIN
+  SUPER_ADMIN
   INSTRUCTOR
+}
+
+model AdminInvitation {
+  id          String    @id @default(cuid())
+  email       String
+  role        Role
+  tokenHash   String    @unique @db.Text
+  createdById String
+  createdBy   User      @relation("AdminInvitationCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([email, acceptedAt, expiresAt])
+  @@index([createdById, createdAt])
 }
 
 enum PrivacyLevel {
   PUBLIC
   PRIVATE
+}
+
+enum UserGender {
+  MALE
+  FEMALE
+  OTHER
+  NOT_DISCLOSED
 }
 
 enum NotificationPlatform {
@@ -93,6 +178,69 @@ model RefreshToken {
 
   @@index([userId])
   @@index([token])
+}
+
+model AdminUserExportJob {
+  id            String                @id @default(cuid())
+  requestedById String
+  requestedBy   User                  @relation("AdminUserExports", fields: [requestedById], references: [id], onDelete: Cascade)
+  filters       Json
+  status        AdminUserExportStatus @default(QUEUED)
+  fileName      String?               @unique
+  errorMessage  String?
+  createdAt     DateTime              @default(now())
+  startedAt     DateTime?
+  heartbeatAt   DateTime?
+  completedAt   DateTime?
+  expiresAt     DateTime
+
+  @@index([status, createdAt])
+  @@index([requestedById, createdAt])
+}
+
+model AdminBusinessExportJob {
+  id            String                    @id @default(cuid())
+  requestedById String
+  requestedBy   User                      @relation("AdminBusinessExports", fields: [requestedById], references: [id], onDelete: Cascade)
+  filters       Json
+  status        AdminBusinessExportStatus @default(QUEUED)
+  fileName      String?                   @unique
+  errorMessage  String?
+  createdAt     DateTime                  @default(now())
+  startedAt     DateTime?
+  heartbeatAt   DateTime?
+  completedAt   DateTime?
+  expiresAt     DateTime
+
+  @@index([status, createdAt])
+  @@index([requestedById, createdAt])
+}
+
+enum AdminUserExportStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum AdminBusinessExportStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum AdminListingExportStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum BusinessStatus {
+  ACTIVE
+  SUSPENDED
+  UNDER_REVIEW
 }
 
 model NotificationPreference {
@@ -148,4 +296,620 @@ model Notification {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+model Business {
+  id String @id @default(cuid())
+
+  userId           String
+  user             User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessUserName String  @unique
+  businessName     String
+  description      String? @db.Text
+  natureOfBusiness String?
+  category         String?
+
+  email   String?
+  phone   String?
+  website String?
+
+  address String?
+  city    String?
+  state   String?
+  pincode String?
+  country String? @default("India")
+
+  logo String?
+
+  twitter              String?
+  instagram            String?
+  youtube              String?
+  facebook             String?
+  isDeleted            Boolean         @default(false)
+  status               BusinessStatus  @default(ACTIVE)
+  adminStatusReason    String?         @db.Text
+  adminStatusUpdatedAt DateTime?
+  products             Product[]
+  services             Service[]
+  advertisements       Advertisement[]
+  cardDesigns          CardDesign[]
+  orderItems           OrderItem[]
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  @@index([userId])
+  @@index([isDeleted, createdAt, id])
+  @@index([isDeleted, status, createdAt, id])
+  @@index([isDeleted, category, createdAt, id])
+  @@index([isDeleted, category, status, createdAt, id])
+  @@index([businessName(ops: raw("gin_trgm_ops"))], type: Gin, map: "Business_businessName_trgm_idx")
+  @@index([businessUserName(ops: raw("gin_trgm_ops"))], type: Gin, map: "Business_businessUserName_trgm_idx")
+}
+
+model Product {
+  id String @id @default(cuid())
+
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String? @db.Text
+  image       String?
+
+  originalPrice Float?
+  offerPrice    Float?
+
+  isDeleted            Boolean         @default(false)
+  status               ListingStatus   @default(ACTIVE)
+  adminStatusReason    String?         @db.Text
+  adminStatusUpdatedAt DateTime?
+  advertisements       Advertisement[]
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  @@index([isDeleted, status, createdAt, id])
+  @@index([businessId, isDeleted, status, createdAt, id])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_title_trgm_idx")
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_description_trgm_idx")
+}
+
+model Service {
+  id String @id @default(cuid())
+
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String? @db.Text
+  image       String?
+
+  originalPrice Float?
+  offerPrice    Float?
+
+  isDeleted            Boolean         @default(false)
+  status               ListingStatus   @default(ACTIVE)
+  adminStatusReason    String?         @db.Text
+  adminStatusUpdatedAt DateTime?
+  advertisements       Advertisement[]
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  @@index([isDeleted, status, createdAt, id])
+  @@index([businessId, isDeleted, status, createdAt, id])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "Service_title_trgm_idx")
+  @@index([description(ops: raw("gin_trgm_ops"))], type: Gin, map: "Service_description_trgm_idx")
+}
+
+model AdminListingExportJob {
+  id            String                   @id @default(cuid())
+  requestedById String
+  requestedBy   User                     @relation("AdminListingExports", fields: [requestedById], references: [id], onDelete: Cascade)
+  filters       Json
+  status        AdminListingExportStatus @default(QUEUED)
+  fileName      String?                  @unique
+  errorMessage  String?
+  createdAt     DateTime                 @default(now())
+  startedAt     DateTime?
+  heartbeatAt   DateTime?
+  completedAt   DateTime?
+  expiresAt     DateTime
+
+  @@index([status, createdAt])
+  @@index([requestedById, createdAt])
+}
+
+model AdminAdvertisementExportJob {
+  id            String                         @id @default(cuid())
+  requestedById String
+  requestedBy   User                           @relation("AdminAdvertisementExports", fields: [requestedById], references: [id], onDelete: Cascade)
+  filters       Json
+  status        AdminAdvertisementExportStatus @default(QUEUED)
+  fileName      String?                        @unique
+  errorMessage  String?
+  createdAt     DateTime                       @default(now())
+  startedAt     DateTime?
+  heartbeatAt   DateTime?
+  completedAt   DateTime?
+  expiresAt     DateTime
+
+  @@index([status, createdAt])
+  @@index([requestedById, createdAt])
+}
+
+model AdminSettings {
+  id          String   @id @default("global")
+  settings    Json
+  updatedById String?
+  updatedBy   User?    @relation("AdminSettingsUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime @updatedAt
+}
+
+model AdminAuditEvent {
+  id                 String                           @id @default(cuid())
+  actorId            String?
+  actor              User?                            @relation("AdminAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName          String
+  actorEmail         String
+  actorRole          String
+  category           String
+  action             String
+  severity           String                           @default("Info")
+  targetType         String
+  targetId           String?
+  description        String                           @db.Text
+  ipAddress          String?
+  userAgent          String?                          @db.Text
+  metadata           Json
+  createdAt          DateTime                         @default(now())
+  emailNotifications AdminActivityEmailNotification[]
+
+  @@index([createdAt, id])
+  @@index([category, createdAt])
+  @@index([action, createdAt])
+  @@index([severity, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model AdminActivityEmailNotification {
+  id              String          @id @default(cuid())
+  auditEventId    String
+  auditEvent      AdminAuditEvent @relation(fields: [auditEventId], references: [id], onDelete: Cascade)
+  recipientUserId String?
+  recipientUser   User?           @relation("AdminActivityEmailRecipient", fields: [recipientUserId], references: [id], onDelete: SetNull)
+  recipientEmail  String
+  recipientName   String
+  subject         String
+  heading         String
+  body            String          @db.Text
+  status          String          @default("PENDING")
+  attempts        Int             @default(0)
+  nextAttemptAt   DateTime        @default(now())
+  lastError       String?         @db.Text
+  sentAt          DateTime?
+  createdAt       DateTime        @default(now())
+
+  @@unique([auditEventId, recipientEmail])
+  @@index([status, nextAttemptAt, createdAt])
+}
+
+model CardPricing {
+  material       CardMaterial @id
+  name           String
+  description    String       @db.Text
+  price          Decimal      @db.Decimal(10, 2)
+  compareAtPrice Decimal      @db.Decimal(10, 2)
+  isAvailable    Boolean      @default(true)
+  featured       Boolean      @default(false)
+  updatedById    String?
+  updatedBy      User?        @relation("CardPricingUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt      DateTime     @updatedAt
+}
+
+model Advertisement {
+  id String @id @default(cuid())
+
+  businessId String
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  serviceId String?
+  service   Service? @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  title       String
+  description String? @db.Text
+
+  campaignObjective CampaignObjective
+
+  location  String?
+  minAge    Int?
+  maxAge    Int?
+  gender    AdvertisementGender @default(ALL)
+  interests String[]            @default([])
+
+  mediaUrl  String?
+  mediaType AdvertisementMediaType?
+
+  cta    String?
+  ctaUrl String?
+
+  budgetType   BudgetType
+  budgetAmount Float
+
+  startDate DateTime
+  endDate   DateTime
+
+  reminderDays Int @default(3)
+
+  status                 AdvertisementStatus @default(DRAFT)
+  isActive               Boolean             @default(true)
+  adminStopped           Boolean             @default(false)
+  adminStatusReason      String?             @db.Text
+  adminStatusUpdatedAt   DateTime?
+  adminStatusUpdatedById String?
+  adminStatusUpdatedBy   User?               @relation("AdvertisementAdminModerator", fields: [adminStatusUpdatedById], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([businessId])
+  @@index([productId])
+  @@index([serviceId])
+  @@index([status])
+  @@index([startDate])
+  @@index([endDate])
+  @@index([adminStopped, createdAt, id])
+  @@index([isActive, status, startDate, endDate])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "Advertisement_title_trgm_idx")
+}
+
+enum AdvertisementMediaType {
+  IMAGE
+  VIDEO
+}
+
+enum CampaignObjective {
+  PRODUCT_VISIBILITY
+  SPECIAL_OFFER
+  WEBSITE_VISITS
+  CUSTOMER_ENQUIRIES
+  BRAND_AWARENESS
+}
+
+enum AdvertisementGender {
+  ALL
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum BudgetType {
+  DAILY
+  TOTAL
+}
+
+enum AdvertisementStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  EXPIRED
+}
+
+enum CardMaterial {
+  PVC
+  METAL
+  WOODEN
+}
+
+enum CartStatus {
+  ACTIVE
+  CHECKED_OUT
+  ABANDONED
+}
+
+enum DeliveryType {
+  STANDARD
+  EXPRESS
+}
+
+enum OrderStatus {
+  CREATED
+  PENDING_PAYMENT
+  PAYMENT_FAILED
+  CONFIRMED
+  PROCESSING
+  READY_FOR_DISPATCH
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CARD
+  UPI
+  COD
+  DUMMY
+}
+
+enum PaymentStatus {
+  NOT_REQUIRED
+  PENDING
+  AUTHORIZED
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum OrderItemStatus {
+  CREATED
+  PROCESSING
+  READY_FOR_DISPATCH
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum ScanSource {
+  QR
+  LENS
+  LINK
+  NFC
+}
+
+model CardDesign {
+  id         String  @id @default(cuid())
+  userId     String
+  businessId String?
+  templateId String?
+
+  name         String       @default("My SlackIt Card")
+  material     CardMaterial @default(PVC)
+  frontContent Json?
+  backContent  Json?
+  themeColors  Json?
+  logoUrl      String?
+  qrCodeUrl    String?
+  backImageUrl String?
+  profileSlug  String?      @unique
+  publicUrl    String?
+
+  isPublished Boolean @default(false)
+  isDeleted   Boolean @default(false)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+
+  template          CardTemplate?      @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  cartItems         CartItem[]
+  orderItems        OrderItem[]
+  publicProfileLink PublicProfileLink?
+  scans             CardScan[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, isDeleted])
+  @@index([businessId])
+  @@index([templateId])
+  @@index([isPublished, isDeleted])
+}
+
+model CardTemplate {
+  id           String       @id @default(cuid())
+  name         String
+  category     String?
+  style        Json?
+  previewImage String?
+  config       Json?
+  isActive     Boolean      @default(true)
+  createdById  String?
+  createdBy    User?        @relation("TemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  designs      CardDesign[]
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([isActive])
+  @@index([category])
+}
+
+model Cart {
+  id          String     @id @default(cuid())
+  userId      String
+  status      CartStatus @default(ACTIVE)
+  totalAmount Decimal    @default(0) @db.Decimal(10, 2)
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status])
+}
+
+model CartItem {
+  id              String       @id @default(cuid())
+  cartId          String
+  cardDesignId    String
+  material        CardMaterial
+  quantity        Int          @default(1)
+  unitPrice       Decimal      @db.Decimal(10, 2)
+  selectedOptions Json?
+  deliveryType    DeliveryType @default(STANDARD)
+
+  cart       Cart       @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  cardDesign CardDesign @relation(fields: [cardDesignId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cartId, cardDesignId, material, deliveryType])
+  @@index([cardDesignId])
+}
+
+model Address {
+  id           String  @id @default(cuid())
+  userId       String
+  fullName     String
+  firstName    String?
+  lastName     String?
+  company      String?
+  phone        String?
+  addressLine1 String
+  addressLine2 String?
+  city         String
+  state        String
+  country      String  @default("India")
+  pincode      String
+  isDefault    Boolean @default(false)
+
+  user           User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shippingOrders Order[] @relation("OrderShippingAddress")
+  billingOrders  Order[] @relation("OrderBillingAddress")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Order {
+  id                String  @id @default(cuid())
+  orderNumber       String  @unique
+  userId            String
+  cartId            String? @unique
+  shippingAddressId String?
+  billingAddressId  String?
+  contactEmail      String?
+  contactPhone      String?
+  subtotal          Decimal @db.Decimal(10, 2)
+  taxAmount         Decimal @default(0) @db.Decimal(10, 2)
+  shippingAmount    Decimal @default(0) @db.Decimal(10, 2)
+  totalAmount       Decimal @db.Decimal(10, 2)
+  currency          String  @default("INR")
+
+  status                 OrderStatus   @default(CREATED)
+  paymentMethod          PaymentMethod @default(DUMMY)
+  paymentStatus          PaymentStatus @default(PENDING)
+  paymentIntentId        String?       @unique
+  paymentProvider        String?
+  paymentReference       String?
+  paymentFailureReason   String?
+  adminStatusReason      String?       @db.Text
+  adminStatusUpdatedAt   DateTime?
+  adminStatusUpdatedById String?
+  courierName            String?
+  trackingNumber         String?
+  estimatedDeliveryDate  DateTime?
+  actualDeliveredAt      DateTime?
+
+  idempotencyKey String? @unique
+
+  user                 User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  shippingAddress      Address?             @relation("OrderShippingAddress", fields: [shippingAddressId], references: [id], onDelete: SetNull)
+  billingAddress       Address?             @relation("OrderBillingAddress", fields: [billingAddressId], references: [id], onDelete: SetNull)
+  adminStatusUpdatedBy User?                @relation("OrderAdminStatusUpdater", fields: [adminStatusUpdatedById], references: [id], onDelete: SetNull)
+  items                OrderItem[]
+  timelineEvents       OrderTimelineEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@index([paymentStatus])
+}
+
+enum OrderTimelineEventType {
+  ORDER_STATUS_UPDATED
+  PAYMENT_STATUS_UPDATED
+  SHIPMENT_UPDATED
+}
+
+model OrderTimelineEvent {
+  id          String                 @id @default(cuid())
+  orderId     String
+  type        OrderTimelineEventType
+  fromValue   String?
+  toValue     String
+  note        String?                @db.Text
+  actorUserId String?
+  createdAt   DateTime               @default(now())
+
+  order     Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actorUser User? @relation("OrderTimelineActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@index([actorUserId, createdAt])
+}
+
+model OrderItem {
+  id                    String          @id @default(cuid())
+  orderId               String
+  cardDesignId          String?
+  nameSnapshot          String
+  material              CardMaterial
+  quantity              Int
+  unitPrice             Decimal         @db.Decimal(10, 2)
+  status                OrderItemStatus @default(CREATED)
+  estimatedDeliveryDate DateTime?
+  actualDeliveredAt     DateTime?
+
+  order      Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  cardDesign CardDesign? @relation(fields: [cardDesignId], references: [id], onDelete: SetNull)
+
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  businessId           String?
+  businessNameSnapshot String?
+  designSnapshot       Json?
+
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([cardDesignId])
+  @@index([status])
+}
+
+model PublicProfileLink {
+  id           String  @id @default(cuid())
+  userId       String
+  cardDesignId String  @unique
+  slug         String  @unique
+  profileUrl   String
+  isActive     Boolean @default(true)
+  scannedCount Int     @default(0)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardDesign CardDesign @relation(fields: [cardDesignId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([isActive])
+}
+
+model CardScan {
+  id              String     @id @default(cuid())
+  cardDesignId    String
+  scannedByUserId String?
+  source          ScanSource @default(QR)
+  ipAddress       String?
+  userAgent       String?    @db.Text
+  country         String?
+  deviceInfo      String?
+
+  cardDesign CardDesign @relation(fields: [cardDesignId], references: [id], onDelete: Cascade)
+  scannedBy  User?      @relation("ScannedByUser", fields: [scannedByUserId], references: [id], onDelete: SetNull)
+
+  scannedAt DateTime @default(now())
+
+  @@index([cardDesignId, scannedAt])
+  @@index([scannedByUserId])
+  @@index([source])
 }

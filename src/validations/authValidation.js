@@ -3,6 +3,7 @@ import { MESSAGES } from '../utils/constants.js';
 
 export const validateRegister = (data) => {
   const errors = {};
+  const validGenders = ['MALE', 'FEMALE', 'OTHER', 'NOT_DISCLOSED'];
 
   if (!data || typeof data !== 'object') {
     errors.body = 'Request body is required';
@@ -30,6 +31,10 @@ export const validateRegister = (data) => {
 
   if (!data.password || !validatePassword(data.password)) {
     errors.password = MESSAGES.PASSWORD_MIN_LENGTH;
+  }
+
+  if (!validGenders.includes(data.gender)) {
+    errors.gender = 'Please select a valid gender option';
   }
 
   return {
@@ -93,4 +98,26 @@ export const validateResetPassword = (data) => {
     isValid: Object.keys(errors).length === 0,
     errors
   };
+};
+
+export const validateChangePassword = (data) => {
+  const errors = {};
+
+  if (!data || typeof data !== "object") {
+    return { isValid: false, errors: { body: "Request body is required" } };
+  }
+  if (typeof data.currentPassword !== "string" || !data.currentPassword) {
+    errors.currentPassword = "Current password is required";
+  }
+  if (
+    typeof data.newPassword !== "string" ||
+    data.newPassword.length < 8 ||
+    !/[A-Z]/.test(data.newPassword) ||
+    !/[0-9]/.test(data.newPassword)
+  ) {
+    errors.newPassword =
+      "New password must be at least 8 characters and include an uppercase letter and a number";
+  }
+
+  return { isValid: Object.keys(errors).length === 0, errors };
 };

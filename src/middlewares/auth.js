@@ -1,6 +1,6 @@
 import tokenService from '../services/tokenService.js';
 import prisma from '../config/database.js';
-import { HTTP_STATUS, MESSAGES } from '../utils/constants.js';
+import { HTTP_STATUS, MESSAGES, ROLES } from '../utils/constants.js';
 
 // export const authenticate = async (req, res, next) => {
 //   try {
@@ -66,7 +66,13 @@ export const authenticate = async (req, res, next) => {
 
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
-      select: { id: true },
+      select: {
+        id: true,
+        role: true,
+        isActive: true,
+        adminBlocked: true,
+        mustChangePassword: true,
+      },
     });
 
     if (!user) {
@@ -76,7 +82,47 @@ export const authenticate = async (req, res, next) => {
       });
     }
 
+    if (user.adminBlocked) {
+      return res.status(403).json({
+        success: false,
+        code: "USER_BLOCKED",
+        message: "Your account has been restricted by an administrator.",
+      });
+    }
+
+    if (!user.isActive) {
+      if (["ADMIN", "SUPER_ADMIN"].includes(user.role)) {
+        return res.status(403).json({
+          success: false,
+          code: "ADMIN_SUSPENDED",
+          message: "Your account has been suspended. Contact your Superadmin.",
+        });
+      }
+      return res.status(401).json({
+        success: false,
+        message: "Your session is no longer valid. Please sign in again.",
+      });
+    }
+
+    const adminPasswordChangeRoutes = new Set([
+      "GET /api/admin/auth/me",
+      "POST /api/admin/auth/logout",
+      "PATCH /api/admin/auth/change-password",
+    ]);
+    if (
+      user.mustChangePassword &&
+      !adminPasswordChangeRoutes.has(`${req.method} ${req.originalUrl.split("?")[0]}`)
+    ) {
+      return res.status(403).json({
+        success: false,
+        code: "PASSWORD_CHANGE_REQUIRED",
+        message: "Change your temporary password before continuing.",
+      });
+    }
+
     req.userId = user.id;
+    req.userRole = user.role;
+    req.mustChangePassword = user.mustChangePassword;
 
     next();
   } catch (error) {
@@ -100,6 +146,23 @@ export const authenticateForAccountDeletion = async (req, res, next) => {
       return res.status(401).json({ success: false, message: "Invalid or expired token" });
     }
 
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: { id: true, adminBlocked: true },
+    });
+
+    if (!user) {
+      return res.status(401).json({ success: false, message: "Invalid or expired token" });
+    }
+
+    if (user.adminBlocked) {
+      return res.status(403).json({
+        success: false,
+        code: "USER_RESTRICTED",
+        message: "Your account has been restricted by an administrator.",
+      });
+    }
+
     req.userId = decoded.userId;
     next();
   } catch (error) {
@@ -111,7 +174,8 @@ export const authorize = (...roles) => {
   return async (req, res, next) => {
     try {
       const user = await prisma.user.findUnique({
-        where: { id: req.userId }
+        where: { id: req.userId },
+        select: { id: true, role: true, isActive: true, adminBlocked: true },
       });
 
       if (!user) {
@@ -121,7 +185,20 @@ export const authorize = (...roles) => {
         });
       }
 
-      if (!roles.includes(user.role)) {
+      if (user.adminBlocked || !user.isActive) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          code: user.adminBlocked ? "USER_RESTRICTED" : "ACCOUNT_DEACTIVATED",
+          message: user.adminBlocked
+            ? "Your account has been restricted by an administrator."
+            : "Your account has been deactivated.",
+        });
+      }
+
+      const permittedRoles = roles.includes(ROLES.ADMIN)
+        ? [...roles, ROLES.SUPER_ADMIN]
+        : roles;
+      if (!permittedRoles.includes(user.role)) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
           message: 'Insufficient permissions'
@@ -137,4 +214,3 @@ export const authorize = (...roles) => {
     }
   };
 };
-

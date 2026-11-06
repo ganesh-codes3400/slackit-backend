@@ -1,14 +1,27 @@
+# Dependencies
 node_modules/
+
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
+-files .env
 
+# Credentials
 src/credentials/
 
+# Private generated exports
+private-exports/
+
+# Logs
 npm-debug.log*
+logs/
 coverage/
+
+# Build output
 dist/
 build/
 
+# IDE settings
 .vscode/
 .idea/
